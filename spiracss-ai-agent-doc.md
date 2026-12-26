@@ -1,96 +1,67 @@
-# SpiraCSS AI Agent Routing Guide v0.5.0
+# SpiraCSS AI agent guide v0.7.1
 
-This is the small, diagnostic-first entry point for AI agents working with SpiraCSS. Do not load the full reference for every task. Read the current project config and tool output first, then load only the linked rule or option page required by the diagnostic.
+SpiraCSS tools check whether class names and SCSS selectors follow the SpiraCSS structure. Your job is to fix what the diagnostics report. For a normal lint fix, read this guide and the diagnostic output. Do not load the full reference.
 
-## Authority and version
+Compatibility: `@spiracss/stylelint-plugin` v0.7.1 and `@spiracss/html-cli` v0.7.1. Both require Node.js `>=24.24.0 <25`. The Stylelint plugin supports Stylelint 17 and 18.
 
-Use these sources in this order:
+## Prepare before you edit
 
-1. The project `spiracss.config.js` (project-specific settings always win).
-2. Current Stylelint / HTML CLI output (the reported location, rule/code, message, and `Docs:` URL are the immediate evidence).
-3. The rule or option page linked by the diagnostic.
-4. This routing guide.
-5. The [full reference](https://spiracss.jp/downloads/spiracss-ai-agent-doc.full.md) only when the diagnostic and focused pages are insufficient.
+1. Find the lint commands the project already uses. Look in `package.json` scripts, the Stylelint config, and CI or Git hook config. SpiraCSS checks can run through Stylelint, `spiracss-html-lint`, or the ESLint `markup` rule.
+2. If the project defines no command, run the locally installed binary through the project's package manager, for example `pnpm exec stylelint "src/**/*.scss"`. `npx`, `pnpm dlx`, and `yarn dlx` can download packages. Do not use them, and do not install or upgrade packages without approval.
+3. Check the installed version of each SpiraCSS package that the project's commands use, for example in `node_modules/@spiracss/stylelint-plugin/package.json`. This guide describes 0.7.1. If the installed version differs, check the documentation for that version before you apply guidance that depends on the version.
+4. Find the SpiraCSS settings each tool uses. The HTML CLI reads `spiracss.config.js` from the current directory, so run it from the directory that contains that file. Stylelint gets SpiraCSS settings from the Stylelint config, through `createRules()` with an object, `createRulesAsync()` with a path, or rule options written directly. Run Stylelint from the project root, because path checks such as `@rel` resolve from the current directory. To see the rule options that Stylelint applies to a file, run `stylelint --print-config <file>` through the same package manager.
+5. If a tool's required SpiraCSS settings are unavailable, stop validation with that tool and report the missing settings. `createRules()` and `createRulesAsync()` throw an error without `aliasRoots`. The HTML CLI returns `CONFIG_MISSING` when it finds no `spiracss.config.js`. Use `--allow-provisional` only when the user accepts default settings, and report every such result as provisional.
 
-If the tool output conflicts with documentation, follow the tool output, re-check the config, and report possible documentation drift. Do not change config unless explicitly requested.
+## JSX and Solid 2
 
-Compatibility: `@spiracss/stylelint-plugin` v0.5.0 and `@spiracss/html-cli` v0.5.0. Confirm the installed versions before applying version-specific guidance.
+For Solid 2, set `jsx: { dialect: 'solid' }` in `spiracss.config.js`. Only `class` counts. Nested arrays and objects assign keys in order. A later `false` removes the matching key. SpiraCSS recognizes `For`, `Repeat`, `Show`, `Switch`, `Match`, `Loading`, `Errored`, `Reveal`, `NoHydration` and `Hydration` without adding a DOM level. For an unkeyed list, use `For` with `keyed={false}`. A supported `fallback` shares the parent. `Switch` takes the first inline `Match` in source order, including in arrays, fragments and conditional expressions. A bare `when` means true. Skip overwritten `children` and `fallback` values. Recognized accessors, including local signal and memo getters, can share a condition across `on()` and `on?.()`. Give `Dynamic` a static tag or a class.
 
-When upgrading from v0.4.x, the component root default changes to `scope-explicit`. To preserve existing class-form roots and CSS, the project owner can select `generator.scssRootStyle: 'class'`. This does not exempt child files from the new scope prohibition. Do not change config or migrate styles automatically; follow the chosen project setting.
+SpiraCSS skips statically dead branches and contradictions on the same unchanged binding or registered zero-argument accessor in children, props and local checks, including `Dynamic` and `For`. Separate comparisons, property reads and unregistered calls are independent, so checks can include extra branches while retaining reachable ones.
 
-## Default context budget
+Write each Element directly under its intended parent. JSX children include fragments, arrays, `?:`, `&&`, `||`, `??`, inline function returns and JSX inside calls, including optional calls. A single same-scope `const x = <Item/>` can link through one direct `{x}` child. Reuse, aliases, data lookups such as `item.body`, calls to local renderers and values passed by `Show` or `For` do not establish a parent. Make shared UI a separate Block component. Even `describe(<div class="icon-box"/>)` places JSX at the call site. For text, use `describe(title)`.
 
-For a normal lint-fix task, load only:
+Wrap React `createPortal` and Solid `Portal` content in a separate Block. Split Vue `<Teleport :disabled="x">` into local and moved branches. Astro now parses closing tags inside JSX attributes. `<Card children={v}/>` passes a prop. Use `<Card>{v}</Card>` for a slot.
 
-- the project config;
-- this guide;
-- the exact rule page named by `Docs:` (prefer the `#messageKey` anchor).
+For safety, SpiraCSS limits how many combinations of conditions it explores. If there are too many, normal generation stops with `SOURCE_RELATION_UNRESOLVED` or `DYNAMIC_CLASS_UNRESOLVED`. Nesting beyond 256 levels, including arrays and fragments, triggers `MAX_DEPTH_EXCEEDED`.
 
-Do not preload every rule page, every example, or the full reference. Expand the context only when the diagnostic is config-dependent, spans multiple files, or remains ambiguous after one focused read.
+For JSX or TSX on stdin, pass `--format jsx` or `--format tsx` to the formatter. It preserves existing attribute names and adds `class` in Solid mode regardless of `htmlFormat.classAttribute`.
 
-## Diagnostic-first fix loop
+## Fix from the diagnostic
 
-1. Capture the tool name, file, line/column, rule or error code, message, code frame, and `Docs:` URL.
-2. If the message contains a `Docs:` URL, open that exact URL and anchor. The URL is the route, not a request to read this entire document again.
-3. Apply the smallest correction that satisfies the message and the project config. Preserve unrelated structure.
-4. Treat `Auto-fix:` text as a repair strategy. Do not assume that the Stylelint rule will rewrite the file automatically; verify the tool's actual fix support and result.
-5. Re-run the same lint command. Use the new diagnostic as the next source of truth.
-6. When several messages point to the same selector, fix the highest-level structural issue first, then re-run instead of applying every suggestion blindly.
-7. Stop after three unsuccessful attempts on the same diagnostic. Report the exact diagnostic, relevant code, config section, and attempted changes.
+1. Run the lint command and read each diagnostic. A SpiraCSS Stylelint message names its `spiracss/` rule and includes a `Docs:` URL. The URL anchor is the message key. Messages from other Stylelint rules do not include these SpiraCSS details. An HTML CLI `--json` diagnostic gives `code`, `reason`, `repair.conditions`, `repair.effective`, and `docs`. It adds `range` and `position` only when the report can be traced to the source, and it adds `condition` and `repair.missingInformation` when they apply.
+2. Decide the fix from those fields. Open the `Docs:` or `docs` page only when the fields do not settle the fix. Do not reload this guide or the full reference for each diagnostic.
+3. Make the smallest change that satisfies the diagnostic under the effective config. Leave unrelated code as it is.
+4. If several diagnostics point at one selector or element, fix the highest-level structural issue first. Then rerun.
+5. Rerun the same command with the same format, mode, and config. The new output replaces the old one as the current state.
+6. If one diagnostic survives three attempts, stop. Report the diagnostic, the code, the config section, and each change you tried.
 
-Do not turn skipped, unresolved, provisional, or downgraded coverage into a clean pass without reporting it.
+## Keep the fix honest
 
-## Stylelint routing
+- Do not change `spiracss.config.js`, rule options, severities, or ignore lists to remove an error, unless the user asks for that change.
+- Do not delete, rename, or add classes, attributes, or dynamic bindings only to reach zero errors.
+- The `Auto-fix:` text in a Stylelint message describes a repair. The tool does not apply it. In 0.7.1, `stylelint --fix` does not fix any SpiraCSS rule. Make the change yourself and rerun lint.
+- If `repair.missingInformation` is present, resolve it from project evidence, such as the config, the surrounding source, and the project's requirements. Ask the user only when the intended role or runtime behavior is still unknown. For `SOURCE_RELATION_UNRESOLVED` and `DYNAMIC_CLASS_UNRESOLVED`, supply the missing static evidence or ask for the intent. For `MULTIPLE_ROOT_ELEMENTS`, keep the intended root, or use selection mode for input that holds several components on purpose.
+- Only a pass is a pass. Report every unresolved, skipped, ignored, provisional, blocked, or downgraded result. `--ignore-structure-errors` does not make blocked input valid.
+- A diagnostic without `range` or `position` is a file-level report. Do not invent a location for it.
+- A pass in the ESLint host does not prove a pass in the CLI, and the reverse is also true. ESLint does not report coverage.
 
-Use the exact `Docs: https://spiracss.jp/stylelint-rules/<rule>/#<messageKey>` URL emitted by the plugin whenever available.
+## Know what SpiraCSS checks
 
-| Diagnostic rule | Focused page |
-| --- | --- |
-| `spiracss/class-structure` | [class-structure](https://spiracss.jp/stylelint-rules/class-structure/) |
-| `spiracss/property-placement` | [property-placement](https://spiracss.jp/stylelint-rules/property-placement/) |
-| `spiracss/page-layer` | [page-layer](https://spiracss.jp/stylelint-rules/page-layer/) |
-| `spiracss/interaction-scope` | [interaction-scope](https://spiracss.jp/stylelint-rules/interaction-scope/) |
-| `spiracss/interaction-properties` | [interaction-properties](https://spiracss.jp/stylelint-rules/interaction-properties/) |
-| `spiracss/keyframes-naming` | [keyframes-naming](https://spiracss.jp/stylelint-rules/keyframes-naming/) |
-| `spiracss/pseudo-nesting` | [pseudo-nesting](https://spiracss.jp/stylelint-rules/pseudo-nesting/) |
-| `spiracss/rel-comments` | [rel-comments](https://spiracss.jp/stylelint-rules/rel-comments/) |
+- The HTML CLI checks class names and the relationships between Blocks and Elements in source markup. It does not expand component props or slots to reconstruct rendered DOM. The CLI counts some unexpanded sites in `coverage`, and a count is not an inspection.
+- HTML has no SpiraCSS limit on Block nesting depth. `MAX_DEPTH_EXCEEDED` is an HTML traversal safety limit, not a design rule. Simplify or split the input.
+- Stylelint checks how selectors and properties are written inside each SCSS file. Its depth checks, such as `tooDeepBlockNesting`, apply to SCSS selectors, not to HTML.
+- SpiraCSS is not a replacement for syntax, accessibility, or general CSS linters. A parser failure, such as `PARSE_ERROR` or `UNBALANCED_HTML`, blocks class-structure analysis. Repair only the reported cause, then rerun.
 
-Load [configuration options](https://spiracss.jp/configuration/options/) as well when the message depends on naming, selector policy, section comments, paths, `marginSide`, `sizeInternal`, `position`, interaction settings, keyframes settings, or cache/path resolution.
+## Load more only when the diagnostic needs it
 
-Important boundaries:
+- One rule or code in detail: the `Docs:` URL, the [Stylelint rules](https://spiracss.jp/tooling/stylelint/#rules), or the [HTML CLI error codes](https://spiracss.jp/tooling/html-cli/#error-codes).
+- Messages that depend on config, such as naming, selector policy, paths, placement, interaction, or keyframes: [configuration options](https://spiracss.jp/configuration/options/) and [troubleshooting](https://spiracss.jp/configuration/troubleshooting/).
+- The 0.6.0 diagnostic fields, parser limits, Vue and Astro cases, ESLint setup, and host limits: [source-aware engine](https://spiracss.jp/tooling/html-cli/#source-aware-engine-060).
+- Component root `@scope` syntax and the upgrade from v0.4.x: [scope root syntax](https://spiracss.jp/configuration/options/#scope-root-syntax). Do not change `generator.scssRootStyle` or migrate styles without the user's decision.
+- Fixes across files, `@rel` links, or page and component boundaries: [workflow guide](https://spiracss.jp/guides/workflow/).
+- Requirements of earlier versions: section 0 of the [full reference](https://spiracss.jp/downloads/spiracss-ai-agent-doc.full.md), and the [changelog](https://spiracss.jp/introduction/changelog/) for release notes.
+- New generation, diagnostics that no page documents, or a conflict between tools and docs: the [full reference](https://spiracss.jp/downloads/spiracss-ai-agent-doc.full.md).
 
-- `spiracss/class-structure` checks SCSS selector structure. It does not impose a maximum HTML Block nesting depth.
-- For `rootScopeRequired` (v0.5.0+), load the [exact repair section](https://spiracss.jp/stylelint-rules/class-structure/#rootScopeRequired) and `generator.scssRootStyle` in [configuration options](https://spiracss.jp/configuration/options/). Repair the component root only; meta-loaded child Block files do not need conversion. This diagnostic and setting are not available before v0.5.0.
-- For `childScopeNotAllowed` (v0.5.0+), keep child and descendant Block files under configured `childDir` in class form. Every child-file `@scope`, including a theme wrapper, is an error for all settings. Loading a child `:scope` inside the root's `:scope` can produce the non-matching `:scope :scope`. Follow the [exact repair section](https://spiracss.jp/stylelint-rules/class-structure/#childScopeNotAllowed); do not move the root include or auto-rewrite CSS.
-- For `scopeOwnerAmbiguous` (v0.5.0+), follow the [ownership repair section](https://spiracss.jp/stylelint-rules/class-structure/#scopeOwnerAmbiguous). Identify the component via its filename/directory or declare a thematic wrapper in existing external-class configuration; do not invent ownership or disable structural checks.
-- `spiracss/property-placement` is config-sensitive. Resolve the effective config before moving properties.
-- `spiracss/page-layer` and `spiracss/rel-comments` can require file-path and cross-file checks; do not solve them from the warning text alone.
-- A message may include an `Auto-fix:` suggestion while the rule remains non-fixable by Stylelint. Follow the suggestion manually and verify with a fresh lint run.
+## Resolve conflicts
 
-## HTML CLI routing
-
-For `INVALID_BASE_CLASS`, `MODIFIER_WITHOUT_BASE`, `UTILITY_WITHOUT_BASE`, `MULTIPLE_BASE_CLASSES`, `ELEMENT_WITHOUT_BLOCK_ANCESTOR`, `ELEMENT_PARENT_OF_BLOCK`, or variant/state errors, load [HTML CLI](https://spiracss.jp/tooling/html-cli/) and the relevant [configuration options](https://spiracss.jp/configuration/options/).
-
-For `DYNAMIC_CLASS_UNRESOLVED`, resolve the template binding first. Do not invent a replacement class or treat the element as classless from incomplete static input.
-
-For `CONFIG_MISSING`, stop. Do not present fallback defaults as final project validation. A provisional command is valid only when explicitly accepted and must remain marked provisional.
-
-For `UNBALANCED_HTML`, `MULTIPLE_ROOT_ELEMENTS`, or `MAX_DEPTH_EXCEEDED`, fix or simplify the input before attempting SCSS generation. `--ignore-structure-errors` does not make blocked input valid.
-
-## When to expand context
-
-Load [configuration troubleshooting](https://spiracss.jp/configuration/troubleshooting/) when the effective config cannot be resolved or the diagnostic appears inconsistent with it.
-
-Load [the workflow guide](https://spiracss.jp/guides/workflow/) when a fix spans generated files, `@rel` relationships, page/component boundaries, or more than one package.
-
-Load [component structure](https://spiracss.jp/architecture/components/structure/) when the error cannot be resolved locally without deciding whether a class is a Block, Element, Modifier, Utility, or External class.
-
-Use the [full reference](https://spiracss.jp/downloads/spiracss-ai-agent-doc.full.md) only for undocumented diagnostics, version migration, broad generation tasks, or unresolved documentation drift. It is a fallback reference, not the default context.
-
-## Completion criteria
-
-- The same lint command passes for the changed scope.
-- Config-dependent checks used the effective project config.
-- No unresolved, skipped, ignored, provisional, or downgraded result is silently reported as a clean pass.
-- Changes unrelated to the reported diagnostic were not introduced.
-- If the diagnostic and documentation disagree, the mismatch is reported with the rule, message key, versions, and URL.
+The project config overrides every document. If tool output disagrees with the documentation, follow the tool output and recheck the config. Report the mismatch with the rule or code, the installed versions, and the URL.

@@ -1,6 +1,6 @@
-# SpiraCSS AI Agent Full Reference v0.5.0
+# SpiraCSS AI Agent Full Reference v0.7.1
 
-This is the optional full reference. Start with the [diagnostic-first routing guide](https://spiracss.jp/downloads/spiracss-ai-agent-doc.md) and load this file only when the current diagnostic and focused rule pages are insufficient.
+This is the optional full reference. Start with the [AI agent guide](https://spiracss.jp/downloads/spiracss-ai-agent-doc.md) and load this file only when the current diagnostic and focused rule pages are insufficient.
 The project config and current tool output remain authoritative. If they conflict with this reference, follow the tool output, re-check the config, and report the mismatch.
 
 ## 0. Source of Truth and Fix Guidance (must follow)
@@ -11,8 +11,10 @@ The project config and current tool output remain authoritative. If they conflic
 
 Defaults are only an explicit fallback for HTML tools when config is missing. Stylelint requires a config (path or object) with aliasRoots; if missing, stop and report. If you use a path, spiracss.config.js must be readable. Do not use defaults for final decisions if config exists.
 
-Version compatibility: @spiracss/stylelint-plugin v0.5.0, @spiracss/html-cli v0.5.0.
+Version compatibility: @spiracss/stylelint-plugin v0.7.1, @spiracss/html-cli v0.7.1.
 If actual tool versions differ or cannot be confirmed, stop and ask before applying rules from this document.
+
+Version 0.7.1 requires Node.js `>=24.24.0 <25`; the Stylelint plugin supports Stylelint 17 and 18. Version 0.5.1 requires Node.js `>=24.22.2 <25`. Version 0.5.0 supports Stylelint 17 only. Check the peer dependencies of other SCSS plugins and shared configs before upgrading; do not force incompatible dependency versions.
 
 ## 1. Design Overview (minimum)
 
@@ -83,11 +85,13 @@ If config is missing, Stylelint-based fixes are blocked (createRules errors). HT
 
 ### 3.2 HTML tools (html-lint / html-to-scss / html-format)
 
+For Solid 2 use `jsx: { dialect: 'solid' }`. The default is `'default'`. See section 12 for evaluation and placement rules.
+
 - All HTML tools load spiracss.config.js from the current working directory.
 - Run tools from the directory that contains spiracss.config.js.
 - spiracss-html-lint: uses stylelint.base.naming (fallback: stylelint.class.naming), merged external (base + class), and top-level selectorPolicy.
 - spiracss-html-to-scss (generator): uses generator.globalScssModule, pageEntryAlias, pageEntrySubdir, childScssDir, layoutMixins, rootFileCase; also uses naming + external (base + class) + selectorPolicy for classification.
-- spiracss-html-format: uses htmlFormat.classAttribute ("class" | "className"); data-spiracss-classname is an internal placeholder and is normalized back to class/className (do not author it).
+- spiracss-html-format. The formatter uses `htmlFormat.classAttribute` (default `class`) for HTML output and new JSX attributes. In JSX/TSX, existing attributes keep their spelling. With `jsx.dialect: 'solid'`, new JSX attributes always use `class`, even when the setting is `className`. The file extension selects the format unless you pass `--format html`, `--format jsx` or `--format tsx`. Standard input defaults to HTML.
 - HTML lint does not enforce a configured or semantic maximum HTML Block nesting depth. It checks class classification and parent/child validity (for example, an Element cannot directly contain a Block); Block > Block relationships may continue to any practical HTML depth. An internal `MAX_DEPTH` safety guard only rejects pathological parser input and is not an SpiraCSS design rule.
 - `MAX_BLOCK_NESTING_DEPTH` and `tooDeepBlockNesting` belong to Stylelint's `spiracss/class-structure` rule. They are SCSS selector-writing checks, not HTML CLI checks.
 - If config is missing, HTML CLI lint/generation exit with `CONFIG_MISSING` unless `--allow-provisional` is passed. If unreadable, tools exit with error.
@@ -443,7 +447,72 @@ Filename case checks (childMismatch):
 ## 12. Tooling Constraints
 
 HTML CLI:
-- SCSS generation extracts static class names from JSX class/className (string literals, template literal static parts, member access like styles.foo). When `jsxClassBindings.memberAccessAllowlist` is set, only the listed base identifiers are treated as class sources (empty array disables member access extraction), and chained access (e.g. `styles.layout.hero`) is treated as dynamic. Dynamic expressions are dropped.
+### Solid 2 and JSX (0.7.0 or later)
+
+Set the dialect in the Solid package's `spiracss.config.js`. The default dialect keeps scalar JSX classes. Run the CLI in that package, pass the same resolved options to ESLint and open the package as a VS Code workspace folder.
+
+```js
+export default { jsx: { dialect: 'solid' } }
+```
+
+```tsx
+<div class={['card-box', { 'u-hidden': hidden() }]}>
+  <Show when={ready()} fallback={<p class="empty" />}>
+    <p class="body" />
+  </Show>
+</div>
+```
+
+With `u-` allowed as an external prefix, both `.empty` and `.body` belong to `.card-box`. Solid uses only `class`. Nested arrays assign whole keys in order, including numbers. A later `{ 'card-box': false }` removes that key. An unknown key or an external value such as `props.class` can change the result. Lint reports `DYNAMIC_CLASS_UNRESOLVED` and continues checking descendants. Generation stops by default. `--ignore-structure-errors` allows partial output without a passing result.
+
+#### Which JSX children belong to a parent?
+
+SpiraCSS checks JSX where it appears in the source. Write an Element directly under its intended parent to get the corresponding nested selector. For example, the following component generates `card-box.scss` with `> .label` and `> .row`.
+
+```tsx
+<div class="card-box">
+  <p class="label">{describe(title)}</p>
+  {items?.map(item => <p class="row">{item.title}</p>)}
+</div>
+```
+
+Fragments, array literals, `?:`, `&&`, `||`, `??` and returns from inline function children preserve this relationship. A single, unchanged declaration such as `const x = <p class="row"/>` also works when used once as a direct `{x}` child in the same scope. A nested child overrides the `children` prop, even a single space. Comments and lines containing only indentation leave the prop in effect.
+
+Calls and optional calls place the outermost JSX inside them at the call site. This includes arguments the function might discard. Using `describe(<div class="icon-box"/>)` inside the label above would put a Block under an Element and trigger `ELEMENT_PARENT_OF_BLOCK`. Pass the original text data instead.
+
+SpiraCSS cannot infer the parent from repeated variables, aliases, array or object lookups such as `item.body`, a call to a local renderer, or values passed to a callback by `Show` or `For`. Make shared UI a separate Block component. Function returns can be independent roots. Ordinary props and unlinked declarations are checked separately and can generate their own Block files. JSX used only in a condition, a property read such as `.key` or a portal target is checked locally and generates no new file. Statically unreachable branches are skipped.
+
+SpiraCSS skips statically dead branches and contradictions on the same unchanged binding or registered zero-argument accessor in children, props and local checks, including `Dynamic` and `For`. Separate comparisons, property reads and unregistered calls are independent, so checks can include extra branches while retaining reachable ones.
+
+`Switch` checks inline `Match` children in source order, including those in arrays, fragments and conditional expressions. The first match rules out later branches and `fallback`. Matches returned by variables or calls leave those branches open. A bare `when` means true. For `children` and supported `fallback` props, only the last explicit value is checked, including values in inline object spreads.
+
+Solid `class` preserves literal `0` through branches and short circuits, ignores `__proto__` in arrays and does not infer a runtime zero for `a` in `a && "x"`.
+
+#### Solid controls and portals
+
+- `For`, `Repeat`, `Show`, `Switch`, `Match`, `Loading`, `Errored`, `Reveal`, `NoHydration` and `Hydration` add no DOM level. A supported `fallback` is an alternative at the same parent. `Switch` takes the first matching branch. An empty array literal selects the loop fallback. A later spread that could replace a fallback triggers `SOURCE_RELATION_UNRESOLVED`.
+- Both dialects recognize value imports from `solid-js` and `@solidjs/web`, including aliases and namespaces. Use `@solidjs/web` for `Dynamic` and `Portal`. Local bindings take precedence. Only Solid mode recognizes unbound control names. These are source checks. Check the exports of your runtime before importing a control.
+- Repeated zero-argument calls to local signal or memo getters can share a condition, including optional calls such as `on?.()`. For inline children this also applies to the first parameter of unkeyed `Show` and `Match`. In `For`, the second parameter is a getter by default. For an unkeyed list, use `keyed={false}`. The first parameter is then a getter. With an inline key function, both parameters are getters.
+- Use a static tag or a class for `Dynamic`. Wrap Solid `Portal` and React DOM `createPortal` content in an independent Block. A lone Element at the destination triggers `SOURCE_RELATION_UNRESOLVED`. Vue `<Teleport :disabled="x">` also triggers this diagnostic. Write separate branches for moved and local content.
+- Astro parses closing tags in JSX attributes. `<Card children={v}/>` passes a prop. Use `<Card>{v}</Card>` for a slot.
+
+For safety, SpiraCSS limits how many combinations of conditions it explores. If there are too many, normal generation stops with `SOURCE_RELATION_UNRESOLVED` or `DYNAMIC_CLASS_UNRESOLVED`. Nesting beyond 256 levels, including arrays and fragments, triggers `MAX_DEPTH_EXCEEDED`.
+
+#### Reachability and limits in Solid 2
+
+Within the supported syntax and budgets, keep every reachable diagnostic and selector path. Exclude statically impossible branches and contradictory tests on the same stable condition, even in props, local checks and deferred diagnostics. Outside that exclusion guarantee, treat an extra report as a reason to inspect the source. **Keep the fix honest** by checking the actual parent and condition before changing a class. Never delete a class or weaken the configuration to silence a conservative check.
+
+1. Value flow stops at reuse, aliases, array or object lookups, renderer calls, arguments, returns across functions, reassignment and statement-level control flow. Runtime values from `Show` or `For` and default parameters are unknown.
+2. Only unchanged bindings in one scope and registered zero-argument accessors correlate across sites. Separate comparisons, property reads, unregistered calls, reassigned variables and names in different scopes may retain extra branches.
+3. For 0.6.1 compatibility, ordinary and optional calls place outermost JSX at the call site, even in discarded arguments and callbacks.
+4. Inline matches include `?:`, `&&`, `||` and `??` wrappers. An indirect match cannot rule out later matches or the fallback.
+5. The literal-zero rule covers signed and typed literals. Unknown conditions supply truth values only.
+6. Static checks cannot guarantee a runtime DOM match or linear time on arbitrary input.
+7. Solid 2 has no `Index`. Solid 1 `Suspense`, `ErrorBoundary` and `solid-js/web` are outside the control component set.
+
+For JSX/TSX files, the formatter reparses the result and accepts only added class attributes. If the tree changes otherwise, it warns and leaves the source untouched. You can select adjacent siblings together. Standard input defaults to HTML. Use `--format jsx` or `--format tsx` for JSX input. The Solid dialect inserts `class`.
+
+- Only legacy text extraction may drop dynamic expressions. Formal source analysis reports unresolved native class values. `jsxClassBindings.memberAccessAllowlist` limits static member extraction to the configured identifiers.
 - Placeholder insertion skips JSX bindings that include dynamic expressions (conditions, props, interpolations).
 - Template syntax (EJS/Nunjucks/Astro/etc) is skipped for formatting to avoid breaking markup.
 
@@ -462,6 +531,8 @@ Stylelint:
 - If HTML CLI prints `WARN [INVALID_CUSTOM_PATTERN]`, stop and ask; customPatterns are ignored and naming rules may be wrong.
 
 ### 12.2 Minimal execution recipes (reference)
+
+If the project already has a Stylelint config, use it. The examples below also need `stylelint-scss` and `postcss-scss`, which `@spiracss/stylelint-plugin` does not install. Check that the config can resolve both before you use an example.
 
 Stylelint config (config object):
 ```js
@@ -524,7 +595,9 @@ Note: examples use `npx`. npx may auto-install packages; do not run it without e
 - spiracss-html-lint: `--json`, `--selection`, `--stdin`, `--allow-provisional`
 - spiracss-html-format: `--output` (`-o`), `--stdin`
 
-For `--json` output, a missing config returns `ok: false`, `status: "blocked"`, `blocked.code: "CONFIG_MISSING"`, and exit code 1 unless `--allow-provisional` is passed. With explicit provisional execution, the command may continue but returns `ok: false`, `status: "provisional"`, `config.status: "missing"`, `provisional: true`, and exit code 1; never treat that result as final project validation. `--ignore-structure-errors` may continue generation, but returns `ok: false`, `status: "ignored"`, and exit code 1. Each issue includes `path`; element-targeted issues include `targetPath` and source `position` when the source element can be mapped. Classless or dynamic-class issues also include `target.tagName` and `target.siblingIndex` to disambiguate repeated ancestors.
+For `--json` output, a missing config returns `ok: false`, `status: "blocked"`, `blocked.code: "CONFIG_MISSING"`, and exit code 1 unless `--allow-provisional` is passed. With explicit provisional execution, the command may continue but returns `ok: false`, `status: "provisional"`, `config.status: "missing"`, `provisional: true`, and exit code 1; never treat that result as final project validation. `--ignore-structure-errors` may continue generation, but returns `ok: false`, `status: "ignored"`, and exit code 1. If no SCSS can be generated, it returns `status: "blocked"` with `blocked.code: "GENERATION_ERROR"` instead.
+
+Each issue includes `path`. `targetPath`, `position`, and `target` are optional, so check that a field exists before you use it. When `targetPath` is present, its last entry gives the `tagName` and `siblingIndex` of the reported element and tells repeated elements apart. JSX, TSX, and Vue issues can omit `targetPath`; use `position` to find the element.
 
 ## 13. Lint-Driven Fix Loop (use error messages)
 
@@ -571,7 +644,7 @@ Definition of done:
 - If any HTML was modified or used as input for SCSS generation, HTML lint must pass in the appropriate mode. If `DYNAMIC_CLASS_UNRESOLVED` is present, stop and resolve the binding before applying a classless-tag fix. Other template syntax may still require manual review when the parser cannot materialize its contents.
 - Stylelint passes AND @rel path validation passes (when validatePath=true).
 
-### 13.1 Stylelint message keys (v0.4.4)
+### 13.1 Stylelint message keys
 
 Stylelint messages include a stable message key and a docs URL with an anchor like `#invalidName`.
 This document lists keys + meanings only; exact message text may change, so rely on tool output.
@@ -598,6 +671,9 @@ spiracss/class-structure:
 - rootSelectorMissingBlock: selector must include the root Block
 - rootSelectorNeedNesting: root compound selector (e.g. `.block.external`) must be moved under the root as nested `&...`
 - missingRootBlock: no root Block found
+- rootScopeRequired: component root uses class syntax, but the configured root style is `scope` or `scope-explicit`; wrap it as `@scope (.block) { :scope { ... } }`
+- childScopeNotAllowed: `@scope` is used in a child Block file under `childDir`; write the child Block in class syntax
+- scopeOwnerAmbiguous: the owner of a scope around another Block scope is unclear; match the filename to the component Block, or declare a thematic wrapper in `external.classes` / `external.prefixes`
 - fileNameMismatch: root Block name must match filename (rootFile/rootCase)
 - selectorParseFailed: selector parse failed; some checks were skipped (Stylelint rule severity; error by default)
 
@@ -622,6 +698,9 @@ spiracss/property-placement (see §6.3 for fix details):
 - forbiddenExtend: `@extend` forbidden → use mixin, CSS variables, or direct styles
 - selectorResolutionSkipped: selector resolution skipped due to complexity (Stylelint rule severity; error by default)
 - selectorParseFailed: selector parse failed; some checks skipped (Stylelint rule severity; error by default)
+  Also reports unchecked nested declarations in valid empty-valued literal Sass property groups such as `font: { size: 12px; }`.
+  Flatten to prefixed properties such as `font-size: 12px` in the same owning rule, preserving every value.
+  This does not add nested-property expansion or full Sass support.
 
 spiracss/interaction-scope:
 - needAtRoot: interaction selectors must be inside `@at-root & { ... }` and start with `&` (when enabled)
@@ -639,6 +718,9 @@ spiracss/interaction-properties:
 - invalidTransitionProperty: disallow keywords/custom properties in transition targets
 - initialOutsideInteraction: transitioned property is declared outside interaction
 - selectorParseFailed: selector parse failed; some checks were skipped (Stylelint rule severity; error by default)
+  Also reports unchecked nested declarations in valid empty-valued literal Sass property groups such as `transition: { duration: 0.2s; }`.
+  Flatten to prefixed properties such as `transition-duration: 0.2s` in the same owning rule, preserving every value.
+  This does not add nested-property expansion or full Sass support.
 
 spiracss/keyframes-naming:
 - needRoot: `@keyframes` must be at root level
@@ -662,7 +744,7 @@ spiracss/rel-comments:
 - childMismatch: child name does not match the `@rel` target
 - selectorParseFailed: selector parse failed; some checks were skipped (Stylelint rule severity; error by default)
 
-### 13.2 Autonomy coverage (v0.4.4)
+### 13.2 Autonomy coverage
 
 Scope: static HTML classes and SCSS selectors; unsupported selectors may be skipped without warnings. Dynamic class bindings and selectorParseFailed/selectorResolutionSkipped reduce coverage.
 
