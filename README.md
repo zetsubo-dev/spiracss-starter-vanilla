@@ -19,7 +19,7 @@ Run `npm run dev` to browse `/` and `/about/`. The home page is styled; About in
 
 ## Portable SCSS contract
 
-The 33 files under `src/components/`, `src/styles/`, and `src/assets/css/` are identical across all seven samples. Framework markup is not shared and does not own style isolation.
+The 33 files under `src/components/`, `src/styles/`, and `src/assets/css/` are identical across all eight samples. Framework markup is not shared and does not own style isolation.
 
 ```scss
 @use "styles/partials/global" as *;
@@ -43,6 +43,10 @@ Sass resolves the same bare imports from `src`; framework-specific aliases remai
 
 Select the `<main class="about-flow">...</main>` fragment on the About page and run **Generate SpiraCSS SCSS from Root** or the HTML CLI. Add the generated component with `@use` to `src/assets/css/about.scss`. Keep child files class-based. Read `spiracss-ai-agent-doc.md` first; the full reference is optional. Both are synchronized from the official site at v0.7.1.
 
+## Images
+
+This sample contains no images. If you add some, [`@spiracss/image-pipeline`](https://www.npmjs.com/package/@spiracss/image-pipeline) can optimize the source files, or convert the images in a static build and update their references. It is a separate package and is not installed here.
+
 ## Dependency security
 
 Install-time lifecycle scripts are disabled in `.npmrc`; do not disable that protection globally to fix a build. Builds are explicit `npm run build` operations. If a future native dependency needs an install step, inspect that exact package and approve a targeted rebuild.
@@ -53,8 +57,8 @@ On 2026-12-26, npm reported **0 known vulnerabilities** across development and p
 
 ## Visual parity verification
 
-The six runnable samples intentionally share the same Home/About content and rendered component placement. SCSS hashes and lint alone do not prove equal rendering.
+The seven runnable samples intentionally share the same Home/About content and rendered component placement. SCSS hashes and lint alone do not prove equal rendering.
 
-On 2026-10-29, full-page PNG captures matched byte-for-byte across all six production builds in Chromium at desktop 1366×900 DPR1 and mobile 390×844 DPR1 (mobile UA). Fonts were loaded and animations finished before capture. No image masks or pixel-difference tolerance were used.
+On 2026-12-26, full-page PNG captures matched byte-for-byte across all seven production builds in Chromium at desktop 1366×900 DPR1 and mobile 390×844 DPR1 (mobile UA). Fonts were loaded and animations finished before capture. No image masks or pixel-difference tolerance were used.
 
 Repeat that comparison after changing markup, copy, style loading or SCSS. Check both routes at the same viewport, browser and stable animation state. This result does not establish parity in other browser engines or for every viewport.
